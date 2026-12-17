@@ -88,6 +88,34 @@ export function createPasswordMap(shifted: boolean, symbols = false): PasswordMa
   return { rows: layout.map((r) => [...r]), charToCode, codeToChar };
 }
 
+export function swapSubset(map: PasswordMap, usedCode: string, count = 3): void {
+  if (count < 2 || !(usedCode in map.codeToChar)) return;
+  const others = Object.keys(map.codeToChar).filter((c) => c !== usedCode);
+  if (others.length === 0) return;
+
+  const buf = new Uint32Array(1);
+  const picks = [usedCode];
+  const total = Math.min(count - 1, others.length);
+  for (let i = 0; i < total; i++) {
+    const j = i + randomIndex(others.length - i, buf);
+    const tmp = others[i]!;
+    others[i] = others[j]!;
+    others[j] = tmp;
+    picks.push(others[i]!);
+  }
+
+  const firstChar = map.codeToChar[picks[0]!]!;
+  for (let i = 0; i < picks.length - 1; i++) {
+    const code = picks[i]!;
+    const nextChar = map.codeToChar[picks[i + 1]!]!;
+    map.codeToChar[code] = nextChar;
+    map.charToCode[nextChar] = code;
+  }
+  const lastCode = picks[picks.length - 1]!;
+  map.codeToChar[lastCode] = firstChar;
+  map.charToCode[firstChar] = lastCode;
+}
+
 export function wipeMap(map: Record<string, string>): void {
   for (const key of Object.keys(map)) {
     map[key] = '';

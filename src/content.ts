@@ -3,6 +3,7 @@ import { deleteChar, injectChar, isSensitiveInput } from './core/injector';
 
 let activeInput: HTMLInputElement | null = null;
 let intercepting = false;
+let spaceHeld = false;
 let blurTimer: number | null = null;
 
 function detectMode(el: HTMLInputElement): HudMode {
@@ -45,6 +46,7 @@ function openHud(): void {
 }
 
 function closeHud(): void {
+  spaceHeld = false;
   setIntercepting(false);
   if (activeInput) {
     hud.close();
@@ -62,6 +64,7 @@ function clearBlurTimer(): void {
 
 function hideAll(): void {
   clearBlurTimer();
+  spaceHeld = false;
   setIntercepting(false);
   activeInput = null;
   hud.hide();
@@ -107,6 +110,38 @@ function handleInterceptKey(e: KeyboardEvent): void {
     return;
   }
 
+  if (!hud.isChaffActive()) spaceHeld = false;
+
+  if (hud.isChaffActive()) {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'keydown' && !spaceHeld) {
+        spaceHeld = true;
+        hud.setChaffGate(true);
+      } else if (e.type === 'keyup') {
+        spaceHeld = false;
+        hud.setChaffGate(false);
+      }
+      return;
+    }
+
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'keydown' && !e.repeat) {
+        if (spaceHeld) {
+          injectChar(activeInput, e.key);
+          hud.recordChaff(true);
+        } else {
+          hud.recordChaff(false);
+        }
+      }
+      return;
+    }
+    return;
+  }
+
   if (!e.ctrlKey && !e.metaKey && !e.altKey) {
     const mapped = hud.lookupCode(e.code);
     if (mapped !== undefined) {
@@ -114,7 +149,7 @@ function handleInterceptKey(e: KeyboardEvent): void {
       e.stopImmediatePropagation();
       if (e.type === 'keydown' && !e.repeat) {
         injectChar(activeInput, mapped);
-        hud.reshuffle();
+        hud.onInputCode(e.code);
       }
       return;
     }
@@ -184,6 +219,13 @@ document.addEventListener(
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && activeInput) {
     hideAll();
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (spaceHeld) {
+    spaceHeld = false;
+    hud.setChaffGate(false);
   }
 });
 

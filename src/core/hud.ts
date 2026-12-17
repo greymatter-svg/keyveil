@@ -1,12 +1,14 @@
 import {
   createPasswordMap,
   createPinMap,
+  swapSubset,
   wipeMap,
   type PasswordMap,
   type PinMap,
 } from './scrambler';
 
 export type HudMode = 'pin' | 'pass';
+export type PassMode = 'chaff' | 'swap' | 'full';
 
 export interface HudCallbacks {
   onChar: (char: string) => void;
@@ -90,6 +92,56 @@ const STYLES = `
     touch-action: none;
   }
   .bar.dragging { cursor: grabbing; }
+  .subbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .subbar .btn {
+    flex: 1;
+    text-align: center;
+    font-size: 10px;
+    padding: 3px 6px;
+  }
+  .chaff {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 6px;
+  }
+  .chaff-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .chaff-pill {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    border: 1px solid #475569;
+    color: #94a3b8;
+    background: #0f172a;
+  }
+  .chaff-pill.real {
+    border-color: #38bdf8;
+    color: #e0f2fe;
+    background: #0c4a6e;
+  }
+  .chaff-count {
+    font-size: 10px;
+    color: #94a3b8;
+  }
+  .chaff-hint {
+    font-size: 10px;
+    color: #cbd5e1;
+    letter-spacing: 0.02em;
+  }
   .group { display: flex; align-items: center; gap: 4px; }
   .btn {
     padding: 4px 8px;
@@ -166,6 +218,17 @@ const STYLES = `
     color: #991b1b;
   }
   .panel.corneal .badge { color: #7f1d1d; }
+  .panel.corneal .chaff, .panel.corneal .chaff-pill {
+    background: #000000;
+    border-color: #220808;
+    color: #7f1d1d;
+  }
+  .panel.corneal .chaff-pill.real {
+    background: #140303;
+    border-color: #7f1d1d;
+    color: #991b1b;
+  }
+  .panel.corneal .chaff-count, .panel.corneal .chaff-hint { color: #7f1d1d; }
 `;
 
 function formatCode(code: string): string {
@@ -196,10 +259,16 @@ export class KeyveilHud {
   private shadow: ShadowRoot | null = null;
   private root: HTMLDivElement | null = null;
   private mode: HudMode = 'pass';
+  private passMode: PassMode = 'chaff';
   private shifted = false;
   private symMode = false;
   private antiCorneal = false;
   private active = false;
+  private spaceHeld = false;
+  private realCount = 0;
+  private decoyCount = 0;
+  private chaffGateEl: HTMLSpanElement | null = null;
+  private chaffCountEl: HTMLSpanElement | null = null;
   private pos: { x: number; y: number } | null = null;
   private dragOffsetX = 0;
   private dragOffsetY = 0;
@@ -213,8 +282,38 @@ export class KeyveilHud {
     return this.active;
   }
 
+  isChaffActive(): boolean {
+    return this.active && this.mode === 'pass' && this.passMode === 'chaff';
+  }
+
+  setChaffGate(held: boolean): void {
+    this.spaceHeld = held;
+    if (!this.chaffGateEl) return;
+    this.chaffGateEl.textContent = held ? 'REAL' : 'DECOY';
+    this.chaffGateEl.className = held ? 'chaff-pill real' : 'chaff-pill';
+  }
+
+  recordChaff(real: boolean): void {
+    if (real) this.realCount++;
+    else this.decoyCount++;
+    if (this.chaffCountEl) {
+      this.chaffCountEl.textContent = `R:${this.realCount} · D:${this.decoyCount}`;
+    }
+  }
+
+  resetChaff(): void {
+    this.spaceHeld = false;
+    this.realCount = 0;
+    this.decoyCount = 0;
+    this.setChaffGate(false);
+    if (this.chaffCountEl) {
+      this.chaffCountEl.textContent = 'R:0 · D:0';
+    }
+  }
+
   showIdle(): void {
     this.active = false;
+    this.resetChaff();
     this.clearMaps();
     this.ensureMounted();
     this.render();
@@ -223,6 +322,7 @@ export class KeyveilHud {
   open(mode?: HudMode): void {
     if (mode) this.mode = mode;
     this.active = true;
+    this.resetChaff();
     this.ensureMounted();
     this.generateMap();
     this.render();
@@ -230,6 +330,7 @@ export class KeyveilHud {
 
   close(): void {
     this.active = false;
+    this.resetChaff();
     this.clearMaps();
     if (this.root) this.render();
   }
@@ -237,7 +338,10 @@ export class KeyveilHud {
   hide(): void {
     this.stopDrag();
     this.active = false;
+    this.resetChaff();
     this.clearMaps();
+    this.chaffGateEl = null;
+    this.chaffCountEl = null;
     this.host?.remove();
     this.host = null;
     this.shadow = null;
@@ -253,6 +357,16 @@ export class KeyveilHud {
     if (!this.active) return;
     this.generateMap();
     this.render();
+  }
+
+  onInputCode(code?: string): void {
+    if (!this.active) return;
+    if (this.mode === 'pass' && this.passMode === 'swap' && this.passwordMap && code) {
+      swapSubset(this.passwordMap, code);
+      this.render();
+      return;
+    }
+    this.reshuffle();
   }
 
   lookupCode(code: string): string | undefined {
@@ -283,7 +397,7 @@ export class KeyveilHud {
     this.clearMaps();
     if (this.mode === 'pin') {
       this.pinMap = createPinMap();
-    } else {
+    } else if (this.passMode !== 'chaff') {
       this.passwordMap = createPasswordMap(this.shifted, this.symMode);
     }
   }
@@ -327,6 +441,14 @@ export class KeyveilHud {
       const next = target.dataset.mode as HudMode | undefined;
       if (next && next !== this.mode) {
         this.mode = next;
+        this.resetChaff();
+        this.reshuffle();
+      }
+    } else if (action === 'passmode') {
+      const next = target.dataset.passmode as PassMode | undefined;
+      if (next && next !== this.passMode) {
+        this.passMode = next;
+        this.resetChaff();
         this.reshuffle();
       }
     } else if (action === 'corneal') {
@@ -347,7 +469,7 @@ export class KeyveilHud {
       const ch = target.dataset.char;
       if (ch !== undefined) {
         this.callbacks.onChar(ch);
-        this.reshuffle();
+        this.onInputCode(this.mode === 'pass' ? this.passwordMap?.charToCode[ch] : undefined);
       }
     }
   }
@@ -412,6 +534,8 @@ export class KeyveilHud {
 
   private render(): void {
     if (!this.root) return;
+    this.chaffGateEl = null;
+    this.chaffCountEl = null;
     this.root.replaceChildren();
 
     if (!this.active) {
@@ -450,6 +574,23 @@ export class KeyveilHud {
     bar.append(modeGroup, rightGroup);
     panel.appendChild(bar);
 
+    if (this.mode === 'pass') {
+      const subbar = document.createElement('div');
+      subbar.className = 'subbar';
+      subbar.append(
+        makeButton(`btn${this.passMode === 'chaff' ? ' active' : ''}`, 'CHAFF', 'passmode', {
+          passmode: 'chaff',
+        }),
+        makeButton(`btn${this.passMode === 'swap' ? ' active' : ''}`, 'SWAP', 'passmode', {
+          passmode: 'swap',
+        }),
+        makeButton(`btn${this.passMode === 'full' ? ' active' : ''}`, 'FULL', 'passmode', {
+          passmode: 'full',
+        }),
+      );
+      panel.appendChild(subbar);
+    }
+
     if (this.mode === 'pin' && this.pinMap) {
       const grid = document.createElement('div');
       grid.className = 'grid-pin';
@@ -458,6 +599,25 @@ export class KeyveilHud {
         grid.appendChild(this.makeKeyButton(ch, formatCode(code)));
       }
       panel.appendChild(grid);
+    } else if (this.mode === 'pass' && this.passMode === 'chaff') {
+      const box = document.createElement('div');
+      box.className = 'chaff';
+      const top = document.createElement('div');
+      top.className = 'chaff-top';
+      const gate = document.createElement('span');
+      gate.className = this.spaceHeld ? 'chaff-pill real' : 'chaff-pill';
+      gate.textContent = this.spaceHeld ? 'REAL' : 'DECOY';
+      const count = document.createElement('span');
+      count.className = 'chaff-count';
+      count.textContent = `R:${this.realCount} · D:${this.decoyCount}`;
+      top.append(gate, count);
+      const hint = document.createElement('div');
+      hint.className = 'chaff-hint';
+      hint.textContent = 'HOLD SPACE = REAL · RELEASE = DECOY';
+      box.append(top, hint);
+      panel.appendChild(box);
+      this.chaffGateEl = gate;
+      this.chaffCountEl = count;
     } else if (this.mode === 'pass' && this.passwordMap) {
       const rows = document.createElement('div');
       rows.className = 'rows';
@@ -477,13 +637,15 @@ export class KeyveilHud {
     actions.className = 'actions';
     const leftActions = document.createElement('div');
     leftActions.className = 'group';
-    if (this.mode === 'pass') {
+    if (this.mode === 'pass' && this.passMode !== 'chaff') {
       leftActions.append(
         makeButton(`btn${!this.symMode && this.shifted ? ' active' : ''}`, 'Shift', 'shift'),
         makeButton(`btn${this.symMode ? ' active' : ''}`, 'SYM', 'sym'),
       );
     }
-    leftActions.appendChild(makeButton('btn', 'Shuffle', 'shuffle'));
+    if (!this.isChaffActive()) {
+      leftActions.appendChild(makeButton('btn', 'Shuffle', 'shuffle'));
+    }
     actions.append(leftActions, makeButton('btn', '⌫', 'backspace'));
     panel.appendChild(actions);
 
