@@ -9,6 +9,22 @@ const valueSetter = Object.getOwnPropertyDescriptor(
   'value',
 )?.set;
 
+function readSelection(
+  el: HTMLInputElement,
+  fallbackLen: number,
+): { start: number; end: number; supported: boolean } {
+  try {
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (typeof start === 'number' && typeof end === 'number') {
+      return { start, end, supported: true };
+    }
+  } catch {
+    // Some input types (e.g. number) throw on selectionStart/selectionEnd.
+  }
+  return { start: fallbackLen, end: fallbackLen, supported: false };
+}
+
 function commitValue(
   el: HTMLInputElement,
   nextValue: string,
@@ -23,24 +39,27 @@ function commitValue(
     el.value = nextValue;
   }
   if (hasSelection) {
-    el.setSelectionRange(caret, caret);
+    try {
+      el.setSelectionRange(caret, caret);
+    } catch {
+      // Ignore setSelectionRange errors on unsupported input types.
+    }
   }
   el.dispatchEvent(
     new InputEvent('input', { bubbles: true, composed: true, inputType, data }),
   );
   el.dispatchEvent(new Event('change', { bubbles: true }));
+  el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, composed: true }));
 }
 
 export function injectChar(el: HTMLInputElement, char: string): void {
   const value = el.value;
-  const hasSelection = el.selectionStart !== null && el.selectionEnd !== null;
-  const start = el.selectionStart ?? value.length;
-  const end = el.selectionEnd ?? value.length;
+  const { start, end, supported } = readSelection(el, value.length);
   commitValue(
     el,
     value.slice(0, start) + char + value.slice(end),
     start + char.length,
-    hasSelection,
+    supported,
     'insertText',
     char,
   );
@@ -49,16 +68,14 @@ export function injectChar(el: HTMLInputElement, char: string): void {
 export function deleteChar(el: HTMLInputElement): void {
   const value = el.value;
   if (!value) return;
-  const hasSelection = el.selectionStart !== null && el.selectionEnd !== null;
-  const start = el.selectionStart ?? value.length;
-  const end = el.selectionEnd ?? value.length;
+  const { start, end, supported } = readSelection(el, value.length);
   if (start === end && start === 0) return;
   const deleteFrom = start === end ? start - 1 : start;
   commitValue(
     el,
     value.slice(0, deleteFrom) + value.slice(end),
     deleteFrom,
-    hasSelection,
+    supported,
     'deleteContentBackward',
     null,
   );
