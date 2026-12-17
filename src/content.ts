@@ -3,7 +3,7 @@ import { deleteChar, injectChar, isSensitiveInput } from './core/injector';
 
 let activeInput: HTMLInputElement | null = null;
 let intercepting = false;
-let spaceHeld = false;
+let backquoteHeld = false;
 let blurTimer: number | null = null;
 
 function detectMode(el: HTMLInputElement): HudMode {
@@ -41,12 +41,13 @@ function setIntercepting(enabled: boolean): void {
 
 function openHud(): void {
   if (!activeInput) return;
+  backquoteHeld = false;
   hud.open(detectMode(activeInput));
   setIntercepting(true);
 }
 
 function closeHud(): void {
-  spaceHeld = false;
+  backquoteHeld = false;
   setIntercepting(false);
   if (activeInput) {
     hud.close();
@@ -64,7 +65,7 @@ function clearBlurTimer(): void {
 
 function hideAll(): void {
   clearBlurTimer();
-  spaceHeld = false;
+  backquoteHeld = false;
   setIntercepting(false);
   activeInput = null;
   hud.hide();
@@ -110,17 +111,17 @@ function handleInterceptKey(e: KeyboardEvent): void {
     return;
   }
 
-  if (!hud.isChaffActive()) spaceHeld = false;
+  if (!hud.isChaffActive()) backquoteHeld = false;
 
   if (hud.isChaffActive()) {
-    if (e.code === 'Space') {
+    if (e.code === 'Backquote') {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (e.type === 'keydown' && !spaceHeld) {
-        spaceHeld = true;
+      if (e.type === 'keydown' && !backquoteHeld) {
+        backquoteHeld = true;
         hud.setChaffGate(true);
       } else if (e.type === 'keyup') {
-        spaceHeld = false;
+        backquoteHeld = false;
         hud.setChaffGate(false);
       }
       return;
@@ -130,34 +131,20 @@ function handleInterceptKey(e: KeyboardEvent): void {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.type === 'keydown' && !e.repeat) {
-        if (spaceHeld) {
+        if (backquoteHeld) {
           injectChar(activeInput, e.key);
           hud.recordChaff(true);
         } else {
           hud.recordChaff(false);
         }
       }
-      return;
     }
     return;
   }
 
-  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-    const mapped = hud.lookupCode(e.code);
-    if (mapped !== undefined) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.type === 'keydown' && !e.repeat) {
-        injectChar(activeInput, mapped);
-        hud.onInputCode(e.code);
-      }
-      return;
-    }
-
-    if (e.key.length === 1) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
   }
 }
 
@@ -223,8 +210,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('blur', () => {
-  if (spaceHeld) {
-    spaceHeld = false;
+  if (backquoteHeld) {
+    backquoteHeld = false;
     hud.setChaffGate(false);
   }
 });
